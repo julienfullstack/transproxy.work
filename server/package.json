@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "test": "tsx --test src/waitlist.test.ts src/mail.test.ts src/legalRequests.test.ts src/captcha.test.ts",
+    "test": "tsx --test src/waitlist.test.ts src/mail.test.ts src/legalRequests.test.ts src/captcha.test.ts src/members.test.ts",
     "migrate": "node dist/migrate.js",
     "waitlist:remove": "node dist/remove.js",
     "legal:requests": "node dist/legalRequestsOperator.js",

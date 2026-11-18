@@ -4,6 +4,7 @@ import { readKey } from './crypto.js'
 import { migrate } from './migrate.js'
 import { createMailWorker, readMailConfig } from './mail.js'
 import { createLegalRequestMaintenance, postgresLegalRequestStore } from './legalRequests.js'
+import { createMemberMaintenance, postgresMemberStore } from './members.js'
 
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required')
@@ -21,6 +22,7 @@ async function main() {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 5000, idleTimeoutMillis: 30_000 })
   pool.on('error', () => process.stderr.write('Waiting-list database connection unavailable.\n'))
   await migrate(pool)
+  const memberStore = postgresMemberStore(pool)
   const app = createApp({
     store: postgresStore(pool),
     encryptionKey,
@@ -30,9 +32,11 @@ async function main() {
     trustProxy: trustedHops || false,
     queueWelcome: !!mailConfig,
     legalRequestStore: postgresLegalRequestStore(pool),
+    memberStore,
   })
   const worker = mailConfig ? createMailWorker({ pool, encryptionKey, lookupKey, config: mailConfig }) : undefined
   const legalMaintenance = createLegalRequestMaintenance(pool)
+  const memberMaintenance = createMemberMaintenance(memberStore)
   let stopping = false
   const stop = async () => {
     if (stopping) return
@@ -40,6 +44,7 @@ async function main() {
     await app.close()
     await worker?.stop()
     await legalMaintenance.stop()
+    await memberMaintenance.stop()
     await pool.end()
   }
   process.on('SIGTERM', () => { void stop().catch(() => { process.exitCode = 1 }) })
@@ -47,6 +52,7 @@ async function main() {
   const port = Number(process.env.PORT ?? 3001)
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT is invalid')
   await legalMaintenance.start()
+  await memberMaintenance.start()
   await app.listen({ port, host: '0.0.0.0' })
   worker?.start()
   process.stdout.write('TransProxy waiting-list API is listening.\n')

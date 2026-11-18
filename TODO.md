@@ -68,6 +68,11 @@
 > “the point of this is to prevent what happened to me a way to record your expectations and your experiences as well report staff, hosptial,  an department. You add pics too.”
 
 - [ ] Invite-only adult accounts, controlled invitations and revocable sessions.
+  - [x] Login piece 1 (2026-11-18): server accounts, single-use invitations and revocable sessions, with tests. Unreleased. See [docs/MEMBER_LOGIN.md](docs/MEMBER_LOGIN.md).
+  - [ ] Login piece 2: invitation and password-reset mail, operator invite command.
+  - [ ] Login piece 3: sign-in screens behind an internal flag.
+  - [ ] Login piece 4: account and private-records boundary.
+  - [ ] Login piece 5: phone and desktop checks before a separately approved release.
 - [ ] Wishes/expectations/agreements/refusals and exact dated versions.
 - [ ] Appointment records and care-team contact folders.
 - [ ] Before/after understanding, documented plan, operative report and experience comparison.
