@@ -142,3 +142,15 @@ key-config.local.*
 
 # Local design-review evidence; private session artifacts.
 /design-qa.md
+
+# Local-first medical vaults and working folders (never source).
+**/*.tpvault
+**/*.tpvault.*
+**/transproxy-records/
+**/transproxy-local-data/
+
+# Operator output. Invitation and password-reset links are sign-in
+# credentials; keep any saved copy out of the repository.
+invitation-links*
+reset-links*
+*.invitations.*
