@@ -7,6 +7,7 @@ import { isAdultDateOfBirth } from './age.js'
 import { unsubscribePage, verifyUnsubscribeToken } from './mail.js'
 import { registerLegalRequestRoutes, type LegalRequestStore } from './legalRequests.js'
 import { registerMemberRoutes, type MemberStore } from './members.js'
+import type { MemberMail } from './memberMail.js'
 
 export const CONSENT_VERSION = 'waitlist-terms-2026-11-11-v1'
 const accepted = { ok: true, message: 'Your waiting-list request has been received.' } as const
@@ -58,6 +59,9 @@ type AppOptions = {
   memberPasswordCost?: number
   /** Tests may turn the proof-of-work check off; the running API never does. */
   memberCaptcha?: boolean
+  /** Sends password-reset links. Without it no reset mail is sent. */
+  memberMail?: MemberMail
+  memberMinimumResetRequestMs?: number
 }
 
 type SignupBody = { email: string; dateOfBirth: string; adult: boolean; consent: boolean; termsAccepted: boolean; website?: string; altcha?: string }
@@ -226,6 +230,7 @@ export function createApp(options: AppOptions) {
     store: options.memberStore, encryptionKey: options.encryptionKey, lookupKey: options.lookupKey,
     allowedOrigins: options.allowedOrigins, clock: options.clock, passwordCost: options.memberPasswordCost,
     verifyHuman: options.memberCaptcha === false ? undefined : captcha.middleware(),
+    mail: options.memberMail, minimumResetRequestMs: options.memberMinimumResetRequestMs,
   })
   return app
 }

@@ -4,7 +4,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 // only as SHA-256 hashes, and an HttpOnly SameSite=Lax cookie with a fixed
 // lifetime.
 
-export const SESSION_COOKIE = 'transproxy_session'
+const SESSION_COOKIE_BASE = 'transproxy_session'
 export const SESSION_TTL_MS = 30 * 86_400_000
 export const INVITATION_TTL_MS = 7 * 86_400_000
 export const DEFAULT_PASSWORD_COST = 131_072
@@ -73,22 +73,38 @@ export function tokenHash(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex')
 }
 
+/**
+ * Browsers accept a `__Host-` cookie only when it is Secure, has no Domain and
+ * is set over HTTPS by this exact host, so another host under the same domain
+ * cannot plant a session. Plain HTTP on a developer's own machine cannot use
+ * the prefix.
+ */
+export function sessionCookieName(secure: boolean): string {
+  return secure ? `__Host-${SESSION_COOKIE_BASE}` : SESSION_COOKIE_BASE
+}
+
+/** True only for plain-HTTP origins on this machine, the one place cookies go without Secure. */
+export function isLoopbackHttpOrigin(origin: string): boolean {
+  return /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/.test(origin)
+}
+
 export function sessionCookie(token: string, expiresAt: number, now: number, secure: boolean): string {
   const maxAge = Math.max(0, Math.floor((expiresAt - now) / 1000))
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}; Expires=${new Date(expiresAt).toUTCString()}${secure ? '; Secure' : ''}`
+  return `${sessionCookieName(secure)}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}; Expires=${new Date(expiresAt).toUTCString()}${secure ? '; Secure' : ''}`
 }
 
 export function clearedSessionCookie(secure: boolean): string {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secure ? '; Secure' : ''}`
+  return `${sessionCookieName(secure)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secure ? '; Secure' : ''}`
 }
 
 /** The session token from a Cookie header, or null when absent or malformed. */
-export function readSessionToken(header: string | undefined): string | null {
+export function readSessionToken(header: string | undefined, secure: boolean): string | null {
   if (!header || header.length > 4096) return null
+  const name = sessionCookieName(secure)
   let found: string | null = null
   for (const part of header.split(';')) {
     const separator = part.indexOf('=')
-    if (separator < 0 || part.slice(0, separator).trim() !== SESSION_COOKIE) continue
+    if (separator < 0 || part.slice(0, separator).trim() !== name) continue
     // Two cookies with this name mean something other than this API set one.
     if (found !== null) return null
     found = part.slice(separator + 1).trim()
@@ -127,7 +143,7 @@ export function decryptMemberEmail(envelope: string, id: string, key: Buffer): s
   return Buffer.concat([decipher.update(Buffer.from(ciphertext, 'base64url')), decipher.final()]).toString('utf8')
 }
 
-/** Attempt counters are keyed by a digest, so no address or email is stored. */
+/** Attempt counters are keyed by a digest, so no network address or email is stored in the clear. */
 export function rateBucketKey(kind: string, value: string, lookupKey: Buffer): string {
   return createHmac('sha256', lookupKey).update(`transproxy:member:rate:v1:${kind}:${value}`, 'utf8').digest('hex')
 }

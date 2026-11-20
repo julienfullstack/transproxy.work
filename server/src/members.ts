@@ -2,9 +2,10 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Pool } from 'pg'
 import { isAdultDateOfBirth } from './age.js'
+import { passwordResetEmail, type MemberMail } from './memberMail.js'
 import {
   DEFAULT_PASSWORD_COST, INVITATION_TTL_MS, SESSION_TTL_MS, clearedSessionCookie, decryptMemberEmail,
-  encryptMemberEmail, hashPassword, isAcceptablePassword, isTokenShaped, memberEmailDigest, newToken,
+  encryptMemberEmail, isLoopbackHttpOrigin, hashPassword, isAcceptablePassword, isTokenShaped, memberEmailDigest, newToken,
   normalizeEmail, passwordCost, rateBucketKey, readSessionToken, sessionCookie, tokenHash, verifyPassword,
 } from './auth.js'
 
@@ -18,6 +19,11 @@ const LOGIN_ADDRESS_LIMIT = 200
 const LOGIN_EMAIL_LIMIT = 5
 const ACCEPT_ADDRESS_LIMIT = 10
 const PASSWORD_CHANGE_LIMIT = 5
+const FORGOT_ADDRESS_LIMIT = 5
+const FORGOT_EMAIL_LIMIT = 3
+const FORGOT_EMAIL_WINDOW_MS = 60 * 60_000
+const RESET_FAILURE_LIMIT = 10
+export const PASSWORD_RESET_TTL_MS = 60 * 60_000
 
 export type MemberStatus = 'active' | 'suspended'
 export type MemberRow = { id: string; emailDigest: string; encryptedEmail: string; passwordHash: string; status: MemberStatus }
@@ -25,6 +31,7 @@ export type NewMember = { id: string; emailDigest: string; encryptedEmail: strin
 export type NewInvitation = { id: string; tokenHash: string; emailDigest: string; expiresAt: Date }
 export type NewSession = { id: string; memberId: string; tokenHash: string; expiresAt: Date }
 export type SessionRow = { id: string; memberId: string; status: MemberStatus }
+export type NewPasswordReset = { id: string; memberId: string; tokenHash: string; expiresAt: Date }
 
 export interface MemberStore {
   /** Replaces any earlier unused invitation for the same email. False when that email is already a member. */
@@ -36,12 +43,23 @@ export interface MemberStore {
   findMemberById(id: string): Promise<MemberRow | null>
   /** Only replaces the hash that was checked, so two changes cannot cross. */
   updatePassword(memberId: string, previousHash: string, nextHash: string): Promise<boolean>
-  createSession(session: NewSession): Promise<void>
+  /** Sets the password, ends the other sessions and cancels any reset link together, or does nothing. */
+  changePassword(memberId: string, previousHash: string, nextHash: string, keepSessionId: string): Promise<boolean>
+  /** Suspends the member and ends every session and reset link, so nothing issued earlier works after a later reactivation. */
+  suspendMember(memberId: string): Promise<void>
+  /** False when the member is not active or the password is no longer the one that was checked. */
+  createSession(session: NewSession, passwordHash: string): Promise<boolean>
   findSession(tokenHash: string, now: Date): Promise<SessionRow | null>
   deleteSession(id: string): Promise<void>
   deleteMemberSessions(memberId: string, exceptSessionId?: string): Promise<void>
+  /** Replaces any earlier reset link for the same member. */
+  createPasswordReset(reset: NewPasswordReset, now: Date): Promise<void>
+  hasPasswordReset(tokenHash: string, now: Date): Promise<boolean>
+  /** Uses the link, sets the password and ends every session together, or does nothing. */
+  resetPassword(tokenHash: string, nextHash: string, now: Date): Promise<{ memberId: string; emailDigest: string } | null>
   rateCount(key: string, now: Date): Promise<number>
   rateHit(key: string, windowMs: number, now: Date): Promise<number>
+  rateClear(key: string): Promise<void>
   purgeExpired(now: Date): Promise<void>
 }
 
@@ -117,11 +135,27 @@ export function postgresMemberStore(pool: Pool): MemberStore {
       const result = await pool.query('UPDATE members SET password_hash = $3 WHERE id = $1 AND password_hash = $2', [memberId, previousHash, nextHash])
       return (result.rowCount ?? 0) > 0
     },
-    async createSession(session) {
-      await pool.query(
-        'INSERT INTO member_sessions (id, member_id, token_hash, expires_at) VALUES ($1, $2, $3, $4)',
-        [session.id, session.memberId, session.tokenHash, session.expiresAt],
+    changePassword: (memberId, previousHash, nextHash, keepSessionId) => transaction(async (query) => {
+      const updated = await query("UPDATE members SET password_hash = $3 WHERE id = $1 AND password_hash = $2 AND status = 'active'", [memberId, previousHash, nextHash])
+      if (!updated.rowCount) return false
+      await query('DELETE FROM member_sessions WHERE member_id = $1 AND id <> $2', [memberId, keepSessionId])
+      await query('DELETE FROM member_password_resets WHERE member_id = $1', [memberId])
+      return true
+    }),
+    suspendMember: (memberId) => transaction(async (query) => {
+      await query("UPDATE members SET status = 'suspended' WHERE id = $1", [memberId])
+      await query('DELETE FROM member_sessions WHERE member_id = $1', [memberId])
+      await query('DELETE FROM member_password_resets WHERE member_id = $1', [memberId])
+    }),
+    // One statement: a sign-in that verified the old password cannot start a
+    // session after that password was changed or the account suspended.
+    async createSession(session, passwordHash) {
+      const result = await pool.query(
+        `INSERT INTO member_sessions (id, member_id, token_hash, expires_at)
+         SELECT $1, id, $3, $4 FROM members WHERE id = $2 AND password_hash = $5 AND status = 'active'`,
+        [session.id, session.memberId, session.tokenHash, session.expiresAt, passwordHash],
       )
+      return (result.rowCount ?? 0) > 0
     },
     async findSession(hash, now) {
       const result = await pool.query<{ id: string; member_id: string; status: MemberStatus }>(
@@ -137,6 +171,39 @@ export function postgresMemberStore(pool: Pool): MemberStore {
       if (exceptSessionId) await pool.query('DELETE FROM member_sessions WHERE member_id = $1 AND id <> $2', [memberId, exceptSessionId])
       else await pool.query('DELETE FROM member_sessions WHERE member_id = $1', [memberId])
     },
+    createPasswordReset: (reset, now) => transaction(async (query) => {
+      // The unique member_id makes two simultaneous requests leave one link.
+      await query(
+        `INSERT INTO member_password_resets (id, member_id, token_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (member_id) DO UPDATE SET id = EXCLUDED.id, token_hash = EXCLUDED.token_hash,
+           expires_at = EXCLUDED.expires_at, created_at = EXCLUDED.created_at`,
+        [reset.id, reset.memberId, reset.tokenHash, reset.expiresAt, now],
+      )
+    }),
+    async hasPasswordReset(hash, now) {
+      const result = await pool.query(
+        `SELECT 1 FROM member_password_resets r JOIN members m ON m.id = r.member_id
+         WHERE r.token_hash = $1 AND r.expires_at > $2 AND m.status = 'active'`,
+        [hash, now],
+      )
+      return (result.rowCount ?? 0) > 0
+    },
+    resetPassword: (hash, nextHash, now) => transaction(async (query) => {
+      const used = await query<{ member_id: string }>(
+        'DELETE FROM member_password_resets WHERE token_hash = $1 AND expires_at > $2 RETURNING member_id', [hash, now],
+      )
+      const reset = used.rows[0]
+      if (!reset) return null
+      const updated = await query<{ email_digest: string }>(
+        "UPDATE members SET password_hash = $2 WHERE id = $1 AND status = 'active' RETURNING email_digest", [reset.member_id, nextHash],
+      )
+      const member = updated.rows[0]
+      if (!member) return null
+      await query('DELETE FROM member_sessions WHERE member_id = $1', [reset.member_id])
+      await query('DELETE FROM member_password_resets WHERE member_id = $1', [reset.member_id])
+      return { memberId: reset.member_id, emailDigest: member.email_digest }
+    }),
+    async rateClear(key) { await pool.query('DELETE FROM auth_rate_buckets WHERE bucket_key = $1', [key]) },
     async rateCount(key, now) {
       const result = await pool.query<{ attempt_count: number }>(
         'SELECT attempt_count FROM auth_rate_buckets WHERE bucket_key = $1 AND reset_at > $2', [key, now],
@@ -157,6 +224,7 @@ export function postgresMemberStore(pool: Pool): MemberStore {
     async purgeExpired(now) {
       await pool.query('DELETE FROM member_sessions WHERE expires_at <= $1', [now])
       await pool.query('DELETE FROM auth_rate_buckets WHERE reset_at <= $1', [now])
+      await pool.query('DELETE FROM member_password_resets WHERE expires_at <= $1', [now])
       await pool.query("DELETE FROM member_invitations WHERE accepted_at IS NULL AND expires_at <= $1::timestamptz - interval '30 days'", [now])
     },
   }
@@ -210,8 +278,12 @@ export type MemberRouteOptions = {
   clock?: () => number
   /** Tests lower this; production uses the default. */
   passwordCost?: number
-  /** Proof-of-work check run before sign-in and invitation acceptance. */
+  /** Proof-of-work check run before sign-in, invitation acceptance and reset requests. */
   verifyHuman?: Guard
+  /** Without this no reset email is sent; the reset request still answers the same way. */
+  mail?: MemberMail
+  /** Floor for the reset-request response time, so it does not show whether mail was queued. */
+  minimumResetRequestMs?: number
 }
 
 const text = {
@@ -223,6 +295,7 @@ const text = {
   wait: 'Too many attempts. Try again later.',
   credentials: 'Invalid email or password.',
   invitation: 'This invitation is invalid or expired.',
+  resetLink: 'This link is invalid or expired.',
   age: 'Enter a valid date of birth. You must be 18 or older to join.',
   password: 'Use a password of 8 to 200 characters.',
   currentPassword: 'Current password is incorrect.',
@@ -267,25 +340,36 @@ export function registerMemberRoutes(app: FastifyInstance, options: MemberRouteO
     const body: unknown = request.body
     return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {}
   }
-  const secure = (request: FastifyRequest) => (request.headers.origin ?? `${request.protocol}://`).startsWith('https://')
+  // Decided by configuration, not per request: only a set-up whose every
+  // allowed origin is plain HTTP on this machine gets cookies without Secure.
+  const secure = !options.allowedOrigins.every(isLoopbackHttpOrigin)
   const addressLimited = async (request: FastifyRequest, kind: string, limit: number) =>
     await store.rateHit(rateBucketKey(`address:${kind}`, request.ip, options.lookupKey), RATE_WINDOW_MS, new Date(now())) > limit
 
-  const startSession = async (request: FastifyRequest, reply: FastifyReply, memberId: string) => {
+  const startSession = async (reply: FastifyReply, memberId: string, passwordHash: string): Promise<boolean> => {
     const token = newToken()
     const time = now()
     const expiresAt = time + SESSION_TTL_MS
-    await store.createSession({ id: randomUUID(), memberId, tokenHash: tokenHash(token), expiresAt: new Date(expiresAt) })
-    reply.header('Set-Cookie', sessionCookie(token, expiresAt, time, secure(request)))
+    if (!await store.createSession({ id: randomUUID(), memberId, tokenHash: tokenHash(token), expiresAt: new Date(expiresAt) }, passwordHash)) return false
+    reply.header('Set-Cookie', sessionCookie(token, expiresAt, time, secure))
+    return true
   }
   const currentSession = async (request: FastifyRequest): Promise<SessionRow | null> => {
-    const token = readSessionToken(request.headers.cookie)
+    const token = readSessionToken(request.headers.cookie, secure)
     if (!token) return null
     const session = await store.findSession(tokenHash(token), new Date(now()))
     if (!session) return null
     if (session.status !== 'active') { await store.deleteMemberSessions(session.memberId); return null }
     return session
   }
+  // Mail is sent after the response is decided and never awaited by it.
+  const sending = new Set<Promise<void>>()
+  const send = (work: Promise<unknown>) => {
+    const tracked: Promise<void> = work.then(() => {}, () => {}).finally(() => { sending.delete(tracked) })
+    sending.add(tracked)
+  }
+  app.addHook('onClose', async () => { await Promise.allSettled([...sending]) })
+  const minimumResetRequestMs = options.minimumResetRequestMs ?? 250
   const describe = (member: MemberRow) => ({ id: member.id, email: decryptMemberEmail(member.encryptedEmail, member.id, options.encryptionKey) })
   const route = { onRequest: guard, errorHandler }
 
@@ -307,7 +391,7 @@ export function registerMemberRoutes(app: FastifyInstance, options: MemberRouteO
       passwordHash: await hashPassword(body.password, cost), termsVersion: MEMBER_TERMS_VERSION,
     }
     if (!await store.acceptInvitation(hash, member, new Date(now()))) return fail(reply, 400, text.invitation)
-    await startSession(request, reply, id)
+    if (!await startSession(reply, id, member.passwordHash)) return fail(reply, 401, text.signIn)
     return reply.code(201).send({ ok: true, member: { id, email } })
   })
 
@@ -319,22 +403,29 @@ export function registerMemberRoutes(app: FastifyInstance, options: MemberRouteO
     if (!email || password === null) return fail(reply, 401, text.credentials)
     const emailDigest = memberEmailDigest(email, options.lookupKey)
     const emailKey = rateBucketKey('login-email', emailDigest, options.lookupKey)
-    // A full bucket refuses even the right password, for members and
+    // Every attempt is counted before the password is checked, in one
+    // statement, so guesses sent at the same moment cannot all slip under the
+    // limit. A full bucket refuses even the right password, for members and
     // strangers alike, so it reveals nothing about who has an account.
-    if (await store.rateCount(emailKey, new Date(now())) >= LOGIN_EMAIL_LIMIT) return fail(reply, 429, text.wait)
+    if (await store.rateHit(emailKey, RATE_WINDOW_MS, new Date(now())) > LOGIN_EMAIL_LIMIT) return fail(reply, 429, text.wait)
     const member = await store.findMemberByEmailDigest(emailDigest)
     // An unknown email costs the same work as a known one.
-    dummyHash ??= hashPassword(newToken(), cost)
+    if (!dummyHash) {
+      const pending = hashPassword(newToken(), cost)
+      dummyHash = pending
+      pending.catch(() => { if (dummyHash === pending) dummyHash = undefined })
+    }
     const matches = await verifyPassword(password, member?.passwordHash ?? await dummyHash)
-    if (!member || !matches) {
-      await store.rateHit(emailKey, RATE_WINDOW_MS, new Date(now()))
-      return fail(reply, 401, text.credentials)
-    }
+    if (!member || !matches) return fail(reply, 401, text.credentials)
     if (member.status !== 'active') return fail(reply, 403, text.unavailableAccount)
-    if ((passwordCost(member.passwordHash) ?? cost) < cost) {
-      await store.updatePassword(member.id, member.passwordHash, await hashPassword(password, cost))
+    let passwordHash = member.passwordHash
+    if ((passwordCost(passwordHash) ?? cost) < cost) {
+      const upgraded = await hashPassword(password, cost)
+      if (await store.updatePassword(member.id, passwordHash, upgraded)) passwordHash = upgraded
     }
-    await startSession(request, reply, member.id)
+    // Refused if the password changed while this request was being checked.
+    if (!await startSession(reply, member.id, passwordHash)) return fail(reply, 401, text.credentials)
+    await store.rateClear(emailKey)
     return reply.code(200).send({ ok: true, member: describe(member) })
   })
 
@@ -348,7 +439,7 @@ export function registerMemberRoutes(app: FastifyInstance, options: MemberRouteO
   app.post('/api/auth/logout', route, async (request, reply) => {
     const session = await currentSession(request)
     if (session) await store.deleteSession(session.id)
-    reply.header('Set-Cookie', clearedSessionCookie(secure(request)))
+    reply.header('Set-Cookie', clearedSessionCookie(secure))
     return reply.code(200).send({ ok: true })
   })
 
@@ -357,7 +448,7 @@ export function registerMemberRoutes(app: FastifyInstance, options: MemberRouteO
     const session = await currentSession(request)
     if (!session) return fail(reply, 401, text.signIn)
     await store.deleteMemberSessions(session.memberId)
-    reply.header('Set-Cookie', clearedSessionCookie(secure(request)))
+    reply.header('Set-Cookie', clearedSessionCookie(secure))
     return reply.code(200).send({ ok: true })
   })
 
@@ -369,15 +460,60 @@ export function registerMemberRoutes(app: FastifyInstance, options: MemberRouteO
     if (!session || !member) return fail(reply, 401, text.signIn)
     const body = fields(request)
     const key = rateBucketKey('password-change', member.id, options.lookupKey)
-    if (await store.rateCount(key, new Date(now())) >= PASSWORD_CHANGE_LIMIT) return fail(reply, 429, text.wait)
+    // Counted before the check, as on sign-in.
+    if (await store.rateHit(key, RATE_WINDOW_MS, new Date(now())) > PASSWORD_CHANGE_LIMIT) return fail(reply, 429, text.wait)
     const current = typeof body.currentPassword === 'string' && body.currentPassword.length >= 1 && body.currentPassword.length <= 200 ? body.currentPassword : null
-    if (current === null || !await verifyPassword(current, member.passwordHash)) {
-      await store.rateHit(key, RATE_WINDOW_MS, new Date(now()))
-      return fail(reply, 400, text.currentPassword)
-    }
+    if (current === null || !await verifyPassword(current, member.passwordHash)) return fail(reply, 400, text.currentPassword)
     if (!isAcceptablePassword(body.newPassword)) return fail(reply, 400, text.password)
-    if (!await store.updatePassword(member.id, member.passwordHash, await hashPassword(body.newPassword, cost))) return fail(reply, 400, text.form)
-    await store.deleteMemberSessions(member.id, session.id)
+    if (!await store.changePassword(member.id, member.passwordHash, await hashPassword(body.newPassword, cost), session.id)) return fail(reply, 400, text.form)
+    await store.rateClear(key)
+    return reply.code(200).send({ ok: true })
+  })
+
+  // Always the same answer after the same minimum time, whether or not the
+  // address belongs to a member, so the form cannot be used to find members.
+  app.post('/api/auth/password/forgot', { ...route, preHandler: human }, async (request, reply) => {
+    const started = performance.now()
+    const accepted = async () => {
+      const wait = minimumResetRequestMs - (performance.now() - started)
+      if (wait > 0) await new Promise((resolve) => { setTimeout(resolve, wait) })
+      return reply.code(202).send({ ok: true })
+    }
+    if (await addressLimited(request, 'forgot', FORGOT_ADDRESS_LIMIT)) return fail(reply, 429, text.wait)
+    const email = normalizeEmail(fields(request).email)
+    if (!email) return accepted()
+    const emailDigest = memberEmailDigest(email, options.lookupKey)
+    const requests = await store.rateHit(rateBucketKey('forgot-email', emailDigest, options.lookupKey), FORGOT_EMAIL_WINDOW_MS, new Date(now()))
+    if (requests > FORGOT_EMAIL_LIMIT) return accepted()
+    const member = await store.findMemberByEmailDigest(emailDigest)
+    if (member && member.status === 'active' && options.mail) {
+      const id = randomUUID()
+      const token = newToken()
+      await store.createPasswordReset({ id, memberId: member.id, tokenHash: tokenHash(token), expiresAt: new Date(now() + PASSWORD_RESET_TTL_MS) }, new Date(now()))
+      send(options.mail.sender(passwordResetEmail(options.mail.config, email, token), `transproxy-password-reset-v1/${id}`))
+    }
+    return accepted()
+  })
+
+  // Resets the sign-in password only. It cannot recover anything protected by
+  // a separate passphrase that this API never sees.
+  app.post('/api/auth/password/reset', route, async (request, reply) => {
+    const failures = rateBucketKey('address:reset', request.ip, options.lookupKey)
+    if (await store.rateCount(failures, new Date(now())) >= RESET_FAILURE_LIMIT) return fail(reply, 429, text.wait)
+    const body = fields(request)
+    if (!isAcceptablePassword(body.newPassword)) return fail(reply, 400, text.password)
+    const refuse = async () => {
+      await store.rateHit(failures, RATE_WINDOW_MS, new Date(now()))
+      return fail(reply, 400, text.resetLink)
+    }
+    if (!isTokenShaped(body.token)) return refuse()
+    const hash = tokenHash(body.token)
+    if (!await store.hasPasswordReset(hash, new Date(now()))) return refuse()
+    const reset = await store.resetPassword(hash, await hashPassword(body.newPassword, cost), new Date(now()))
+    if (!reset) return refuse()
+    await store.rateClear(rateBucketKey('login-email', reset.emailDigest, options.lookupKey))
+    await store.rateClear(rateBucketKey('password-change', reset.memberId, options.lookupKey))
+    reply.header('Set-Cookie', clearedSessionCookie(secure))
     return reply.code(200).send({ ok: true })
   })
 }

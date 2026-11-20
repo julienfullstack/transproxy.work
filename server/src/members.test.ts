@@ -1,99 +1,19 @@
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { solveChallenge } from 'altcha-lib'
+import { deriveKey } from 'altcha-lib/algorithms/pbkdf2'
 import { Pool } from 'pg'
-import { createApp, type WaitlistStore } from './app.js'
+import { createApp } from './app.js'
 import {
-  DEFAULT_PASSWORD_COST, SESSION_COOKIE, SESSION_TTL_MS, hashPassword, memberEmailDigest, passwordCost,
-  readSessionToken, tokenHash, verifyPassword,
+  DEFAULT_PASSWORD_COST, SESSION_TTL_MS, hashPassword, isLoopbackHttpOrigin, memberEmailDigest, passwordCost,
+  readSessionToken, sessionCookieName, tokenHash, verifyPassword,
 } from './auth.js'
-import {
-  createInvitation, postgresMemberStore, type MemberRow, type MemberStore, type NewInvitation, type NewSession,
-} from './members.js'
+import { cookieOf, cost, day, email, encryptionKey, fixture, lookupKey, memoryStore, minute, origin, password, waitlist } from './memberFixture.test.js'
+import { createInvitation, createMemberMaintenance, postgresMemberStore } from './members.js'
+
+const SESSION_COOKIE = sessionCookieName(true)
 import { migrate } from './migrate.js'
-
-const origin = 'https://transproxy.org'
-const encryptionKey = randomBytes(32)
-const lookupKey = randomBytes(32)
-const email = 'member@example.invalid'
-const password = 'correct horse battery'
-const cost = 1024
-const start = Date.UTC(2026, 10, 18)
-const minute = 60_000
-const day = 86_400_000
-
-const waitlist: WaitlistStore = { health: async () => {}, insert: async () => {}, removeById: async () => {} }
-
-function memoryStore() {
-  const members = new Map<string, MemberRow & { termsVersion: string }>()
-  const invitations: (NewInvitation & { acceptedAt?: Date; revokedAt?: Date })[] = []
-  const sessions = new Map<string, NewSession>()
-  const buckets = new Map<string, { count: number; reset: number }>()
-  const open = (hash: string, now: Date) => invitations.find(item => item.tokenHash === hash && !item.acceptedAt && !item.revokedAt && item.expiresAt > now)
-  const byDigest = (digest: string) => [...members.values()].find(member => member.emailDigest === digest) ?? null
-  const store: MemberStore = {
-    async createInvitation(invitation, now) {
-      if (byDigest(invitation.emailDigest)) return false
-      for (const item of invitations) if (item.emailDigest === invitation.emailDigest && !item.acceptedAt && !item.revokedAt) item.revokedAt = now
-      invitations.push({ ...invitation })
-      return true
-    },
-    async findOpenInvitation(hash, now) { const found = open(hash, now); return found ? { emailDigest: found.emailDigest } : null },
-    async acceptInvitation(hash, member, now) {
-      const found = open(hash, now)
-      if (!found || found.emailDigest !== member.emailDigest || byDigest(member.emailDigest)) return false
-      found.acceptedAt = now
-      members.set(member.id, { ...member, status: 'active' })
-      return true
-    },
-    async findMemberByEmailDigest(digest) { return byDigest(digest) },
-    async findMemberById(id) { return members.get(id) ?? null },
-    async updatePassword(id, previous, next) {
-      const member = members.get(id)
-      if (!member || member.passwordHash !== previous) return false
-      member.passwordHash = next
-      return true
-    },
-    async createSession(session) { sessions.set(session.id, session) },
-    async findSession(hash, now) {
-      const session = [...sessions.values()].find(item => item.tokenHash === hash && item.expiresAt > now)
-      const member = session && members.get(session.memberId)
-      return session && member ? { id: session.id, memberId: member.id, status: member.status } : null
-    },
-    async deleteSession(id) { sessions.delete(id) },
-    async deleteMemberSessions(memberId, except) { for (const [id, item] of sessions) if (item.memberId === memberId && id !== except) sessions.delete(id) },
-    async rateCount(key, now) { const bucket = buckets.get(key); return bucket && bucket.reset > now.getTime() ? bucket.count : 0 },
-    async rateHit(key, windowMs, now) {
-      const bucket = buckets.get(key)
-      const next = bucket && bucket.reset > now.getTime() ? { count: bucket.count + 1, reset: bucket.reset } : { count: 1, reset: now.getTime() + windowMs }
-      buckets.set(key, next)
-      return next.count
-    },
-    async purgeExpired(now) { for (const [id, item] of sessions) if (item.expiresAt <= now) sessions.delete(id) },
-  }
-  return { store, members, invitations, sessions }
-}
-
-function fixture(store = memoryStore(), overrides: Partial<Parameters<typeof createApp>[0]> = {}) {
-  const clock = { time: start }
-  const app = createApp({
-    store: waitlist, encryptionKey, lookupKey, allowedOrigins: [origin], clock: () => clock.time,
-    memberStore: store.store, memberPasswordCost: cost, memberCaptcha: false, ...overrides,
-  })
-  const post = (url: string, body: unknown, cookie?: string, headers: Record<string, string> = {}) => app.inject({
-    method: 'POST', url, payload: JSON.stringify(body),
-    headers: { origin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...headers },
-  })
-  const me = (cookie?: string) => app.inject({ method: 'GET', url: '/api/auth/me', headers: cookie ? { cookie } : {} })
-  const invite = async (address = email) => (await createInvitation(store.store, address, lookupKey, new Date(clock.time)))!.token
-  const accept = (token: string, changes: Record<string, unknown> = {}) => post('/api/auth/invitations/accept', {
-    token, email, password, dateOfBirth: '1990-03-14', adult: true, termsAccepted: true, ...changes,
-  })
-  const login = (changes: Record<string, unknown> = {}) => post('/api/auth/login', { email, password, ...changes })
-  return { app, clock, post, me, invite, accept, login, ...store }
-}
-
-const cookieOf = (response: { headers: Record<string, unknown> }) => String(response.headers['set-cookie'] ?? '').split(';')[0]!
 
 test('passwords are salted scrypt hashes that verify only the right password', async () => {
   const first = await hashPassword(password, cost)
@@ -111,10 +31,30 @@ test('passwords are salted scrypt hashes that verify only the right password', a
 
 test('the session cookie is read strictly', () => {
   const token = 'A'.repeat(43)
-  assert.equal(readSessionToken(`other=1; ${SESSION_COOKIE}=${token}`), token)
-  assert.equal(readSessionToken(`${SESSION_COOKIE}=short`), null)
-  assert.equal(readSessionToken(`${SESSION_COOKIE}=${token}; ${SESSION_COOKIE}=${token}`), null)
-  assert.equal(readSessionToken(undefined), null)
+  assert.equal(SESSION_COOKIE, '__Host-transproxy_session')
+  assert.equal(readSessionToken(`other=1; ${SESSION_COOKIE}=${token}`, true), token)
+  assert.equal(readSessionToken(`${SESSION_COOKIE}=short`, true), null)
+  assert.equal(readSessionToken(`${SESSION_COOKIE}=${token}; ${SESSION_COOKIE}=${token}`, true), null)
+  assert.equal(readSessionToken(undefined, true), null)
+  // A cookie without the prefix could have been planted by another host under the same domain.
+  assert.equal(readSessionToken(`transproxy_session=${token}`, true), null)
+  assert.equal(readSessionToken(`transproxy_session=${token}`, false), token)
+  for (const local of ['http://localhost:5328', 'http://127.0.0.1:3000', 'http://[::1]:8080', 'http://localhost']) assert.equal(isLoopbackHttpOrigin(local), true)
+  for (const other of ['https://localhost:5328', 'http://localhost.example.invalid', 'http://example.invalid', 'http://localhost:5328/x']) assert.equal(isLoopbackHttpOrigin(other), false)
+})
+
+test('cookies drop Secure and the prefix only when every allowed origin is plain HTTP on this machine', async () => {
+  const local = 'http://localhost:5328'
+  for (const [allowedOrigins, expected] of [[[local], /^transproxy_session=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+; Expires=[^;]+$/], [[local, origin], /^__Host-transproxy_session=.*; Secure$/]] as const) {
+    const { app, invite } = fixture(memoryStore(), { allowedOrigins: [...allowedOrigins] })
+    const response = await app.inject({
+      method: 'POST', url: '/api/auth/invitations/accept', headers: { origin: local, 'content-type': 'application/json' },
+      payload: JSON.stringify({ token: await invite(), email, password, dateOfBirth: '1990-03-14', adult: true, termsAccepted: true }),
+    })
+    assert.equal(response.statusCode, 201)
+    assert.match(String(response.headers['set-cookie']), expected)
+    assert.equal((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: String(response.headers['set-cookie']).split(';')[0]! } })).statusCode, 200)
+  }
 })
 
 test('accepting an invitation creates the member, signs in, and stores no plaintext', async () => {
@@ -265,6 +205,93 @@ test('changing the password needs the current one and signs out other devices', 
   assert.equal((await login({ password: next })).statusCode, 200)
 })
 
+test('guesses sent at the same moment cannot slip under the lockout', async () => {
+  const { accept, invite, login } = fixture()
+  await accept(await invite())
+  const results = await Promise.all(Array.from({ length: 40 }, () => login({ password: 'wrong password' })))
+  const codes = results.map(response => response.statusCode)
+  assert.equal(codes.filter(code => code === 401).length, 5)
+  assert.equal(codes.filter(code => code === 429).length, 35)
+  assert.equal((await login()).statusCode, 429)
+})
+
+test('a sign-in that was checked against the old password cannot start a session after a change', async () => {
+  const store = memoryStore()
+  const { accept, invite, login, post, me, sessions } = fixture(store)
+  const here = cookieOf(await accept(await invite()))
+  const createSession = store.store.createSession
+  let change: Promise<unknown> | undefined
+  // Hold the sign-in between its password check and its session, and change the password in that gap.
+  store.store.createSession = async (session, passwordHash) => {
+    change ??= post('/api/auth/password/change', { currentPassword: password, newPassword: 'a different passphrase' }, here)
+    assert.equal((await change as { statusCode: number }).statusCode, 200)
+    return createSession(session, passwordHash)
+  }
+  const raced = await login()
+  assert.deepEqual([raced.statusCode, raced.json()], [401, { ok: false, message: 'Invalid email or password.' }])
+  assert.equal(raced.headers['set-cookie'], undefined)
+  assert.equal(sessions.size, 1)
+  assert.equal((await me(here)).statusCode, 200)
+})
+
+test('suspending ends sessions and reset links for good; a password change cancels a reset link', async () => {
+  const { accept, invite, login, post, me, mailedToken, members, sessions, resets, store } = fixture()
+  const cookie = cookieOf(await accept(await invite()))
+  await post('/api/auth/password/forgot', { email })
+  assert.equal(resets.size, 1)
+  const next = 'a different passphrase'
+  assert.equal((await post('/api/auth/password/change', { currentPassword: password, newPassword: next }, cookie)).statusCode, 200)
+  assert.equal(resets.size, 0)
+  assert.equal((await post('/api/auth/password/reset', { token: mailedToken(), newPassword: password })).statusCode, 400)
+
+  await post('/api/auth/password/forgot', { email })
+  const member = [...members.values()][0]!
+  await store.suspendMember(member.id)
+  assert.equal(sessions.size + resets.size, 0)
+  member.status = 'active'
+  assert.equal((await me(cookie)).statusCode, 401)
+  assert.equal((await post('/api/auth/password/reset', { token: mailedToken(), newPassword: password })).statusCode, 400)
+  assert.equal((await login({ password: next })).statusCode, 200)
+})
+
+test('invitation attempts are limited per network address', async () => {
+  const { accept, clock } = fixture()
+  for (let attempt = 0; attempt < 10; attempt += 1) assert.equal((await accept('B'.repeat(43))).statusCode, 400)
+  assert.equal((await accept('B'.repeat(43))).statusCode, 429)
+  clock.time += 15 * minute
+  assert.equal((await accept('B'.repeat(43))).statusCode, 400)
+})
+
+test('a solved proof-of-work check passes with the longest allowed fields inside the body limit', async () => {
+  const { app, invite, post } = fixture(memoryStore(), { memberCaptcha: undefined })
+  const solve = async () => {
+    const challenge = (await app.inject({ method: 'GET', url: '/api/captcha/challenge' })).json()
+    return Buffer.from(JSON.stringify({ challenge, solution: await solveChallenge({ challenge, deriveKey }) })).toString('base64')
+  }
+  const longEmail = `${'a'.repeat(254 - '@example.invalid'.length)}@example.invalid`
+  const longPassword = 'p'.repeat(200)
+  const body = { token: await invite(longEmail), email: longEmail, password: longPassword, dateOfBirth: '1990-03-14', adult: true, termsAccepted: true, altcha: await solve() }
+  assert.ok(Buffer.byteLength(JSON.stringify(body)) < 2048)
+  const created = await post('/api/auth/invitations/accept', body)
+  assert.equal(created.statusCode, 201)
+  // A solution is single-use.
+  assert.equal((await post('/api/auth/login', { email: longEmail, password: longPassword, altcha: body.altcha })).statusCode, 403)
+  assert.equal((await post('/api/auth/login', { email: longEmail, password: longPassword, altcha: await solve() })).statusCode, 200)
+  assert.equal((await post('/api/auth/password/forgot', { email: longEmail, altcha: await solve() })).statusCode, 202)
+})
+
+test('maintenance removes what has expired and stops cleanly', async () => {
+  const { accept, invite, clock, sessions, store } = fixture()
+  await accept(await invite())
+  const maintenance = createMemberMaintenance(store, () => clock.time)
+  await maintenance.start()
+  assert.equal(sessions.size, 1)
+  clock.time += SESSION_TTL_MS
+  await maintenance.runOnce()
+  assert.equal(sessions.size, 0)
+  await maintenance.stop()
+})
+
 test('a weaker stored hash is upgraded on the next sign-in', async () => {
   const store = memoryStore()
   const weak = fixture(store)
@@ -300,7 +327,7 @@ test('Postgres: schema, one winner per invitation, hashed secrets, limits and cl
   await migrate(pool)
 
   const store = postgresMemberStore(pool)
-  const { accept, login, me, post, clock, invite } = fixture({ store, members: new Map(), invitations: [], sessions: new Map() })
+  const { accept, login, me, post, clock, invite } = fixture({ store, members: new Map(), invitations: [], sessions: new Map(), resets: new Map() })
   const older = await invite()
   const token = await invite()
   assert.equal((await accept(older)).statusCode, 400)
@@ -329,6 +356,27 @@ test('Postgres: schema, one winner per invitation, hashed secrets, limits and cl
   assert.equal((await me(second)).statusCode, 200)
   assert.equal((await post('/api/auth/sessions/revoke-all', {}, second)).statusCode, 200)
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM member_sessions')).rows[0].n, 0)
+
+  // Simultaneous guesses are counted one by one in the database too.
+  clock.time += 15 * minute
+  const burst = await Promise.all(Array.from({ length: 12 }, () => login({ password: 'wrong password' })))
+  assert.equal(burst.filter(response => response.statusCode === 401).length, 5)
+  assert.equal(burst.filter(response => response.statusCode === 429).length, 7)
+  clock.time += 15 * minute
+  // Suspending ends the sessions; a later reactivation does not bring them back.
+  const before = cookieOf(await login({ password: 'a different passphrase' }))
+  const memberId = (await pool.query('SELECT id FROM members')).rows[0].id
+  await store.suspendMember(memberId)
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM member_sessions')).rows[0].n, 0)
+  assert.equal((await login({ password: 'a different passphrase' })).statusCode, 403)
+  await pool.query("UPDATE members SET status = 'active'")
+  assert.equal((await me(before)).statusCode, 401)
+  // At most one unused invitation per email is possible.
+  await assert.rejects(pool.query(
+    `INSERT INTO member_invitations (id, token_hash, email_digest, expires_at) VALUES
+     ($1, $2, $5, now() + interval '1 day'), ($3, $4, $5, now() + interval '1 day')`,
+    [randomUUID(), 'a'.repeat(64), randomUUID(), 'b'.repeat(64), 'c'.repeat(64)],
+  ))
 
   const kept = cookieOf(await login({ password: 'a different passphrase' }))
   await store.purgeExpired(new Date(clock.time))
