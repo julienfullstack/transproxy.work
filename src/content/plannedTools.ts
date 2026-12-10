@@ -51,15 +51,15 @@ export const PLANNED_TOOL_CARDS: Record<ToolPageKey, readonly ToolCard[]> = {
     },
     {
       title: 'Dates and revision history',
-      text: 'Distinguish when something happened from when it was recorded. Preserve exact dated versions, link the version used for an appointment, and keep conflicting edits visible for review.',
+      text: 'Keep the date of care and the date you wrote the note. Link an appointment to the version you used and review conflicting edits. An optional independent timestamp would let you verify that a selected version existed by a particular time.',
     },
     {
       title: 'Selected snapshots and exports',
-      text: 'Choose exact record versions for read-only sharing, downloads and printable packets. Expiry or revocation can stop future access through a link; it cannot erase a copy a recipient has already saved.',
+      text: 'Preview the notes you choose and their linked attachments before exporting a readable ZIP. Anyone with that ZIP could open the Markdown notes, photos and PDFs. Read-only links and printable packets are also planned. A recipient can keep a download after a link expires or is revoked.',
     },
     {
       title: 'Storage and recovery choices',
-      text: 'Compare a local-only encrypted vault, end-to-end encrypted sync and server-managed encrypted storage. Review where records live, who can read them, and the backup and recovery responsibilities before choosing a mode.',
+      text: 'Choose when and where to make an encrypted backup. Planned destinations include a folder on an external drive, a folder your own cloud service syncs, or your own WebDAV server. Each backup captures the vault as it was when you saved it.',
     },
   ],
   advocacy: [
@@ -96,11 +96,11 @@ export type StorageOption = {
 export const STORAGE_OPTIONS: readonly StorageOption[] = [
   {
     title: 'Local-only encrypted vault',
-    summary: 'A planned vault that encrypts records before keeping them on this device, without record sync by default.',
+    summary: 'Your notes, photos and PDFs would stay together in a vault on your phone or computer. Saving a record would keep it on that device.',
     details: [
-      { label: 'Where it lives', text: 'In this browser on this device. A separate encrypted backup would be your responsibility.' },
-      { label: 'Who can read', text: 'The vault would open on your device using your unlock material. Anyone with access to the unlocked vault could read its records.' },
-      { label: 'Recovery and sharing', text: 'Recovery would depend on your encrypted backup and recovery secret. Share only deliberately selected exports; local-only storage would not provide hosted sharing links.' },
+      { label: 'Where it lives', text: 'In this browser, with a full encrypted backup you can download as a .tpvault file. The planned desktop option would open the same file directly on your computer.' },
+      { label: 'Who can read', text: 'You would unlock the vault with its own passphrase. Anyone using the unlocked vault could read it. Signing out or switching accounts would lock it again.' },
+      { label: 'Recovery and sharing', text: 'Restore a backup with your vault passphrase. An account password reset cannot recover it. Share selected notes as files. Sharing by link would require a hosted option.' },
     ],
   },
   {
@@ -125,4 +125,4 @@ export const STORAGE_OPTIONS: readonly StorageOption[] = [
 
 export const STORAGE_CURRENT_NOTE = 'Available today: waiting-list emails and privacy/contact request details are encrypted before storage in our private database. This is server-managed encryption; authorized operators can access information for service administration. The member vault options described here are planned.'
 
-export const LOCAL_STORAGE_NOTE = 'A local vault needs an encrypted backup stored separately, with its recovery secret kept safe. Browser cleanup, private-browsing cleanup, storage eviction or device loss can remove the only local copy. Without a usable backup and recovery secret, lost records may be unrecoverable.'
+export const LOCAL_STORAGE_NOTE = 'Clearing site data, ending a private browsing session, or losing your device can erase your only copy. Your browser can also remove stored data to free up space. Keep a backup somewhere you can reach without this device, and keep your vault passphrase safe.'

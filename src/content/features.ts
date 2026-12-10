@@ -59,7 +59,7 @@ export const PLANNED_FEATURES: readonly FeatureItem[] = [
   },
   {
     title: 'Local and encrypted storage',
-    text: 'Choose a local-only encrypted vault, end-to-end encrypted sync or server-managed encrypted storage, with clear unlock, recovery and sharing controls.',
+    text: 'Keep notes, photos and PDFs in an encrypted vault on your device. Download an encrypted backup or export selected notes as readable Markdown files with their attachments. End-to-end encrypted sync and server-managed storage are also planned.',
   },
   {
     title: 'Private sharing and exports',
