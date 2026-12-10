@@ -1,3 +1,4 @@
+import { reduceMotion } from '../motion'
 import { useEffect, useRef, useState } from 'react'
 import type { AsyncGssScene } from 'gss-lang'
 
@@ -105,7 +106,7 @@ export function NeonBackdrop() {
 
     function fallbackTick(timestamp: number) {
       frame = undefined
-      if (disposed || gssReady || document.hidden || !visible || reducedMotion.matches) return
+      if (disposed || gssReady || document.hidden || !visible || reduceMotion()) return
       if (timestamp - last >= 1000 / 24) {
         elapsed += Math.min(0.1, (timestamp - last) / 1000)
         last = timestamp
@@ -121,10 +122,10 @@ export function NeonBackdrop() {
         scene.play()
         // The GSS clock already freezes under reduced motion. Allow its first
         // static render, then stop even its otherwise idle request-frame loop.
-        if (reducedMotion.matches) staticFrame = requestAnimationFrame(() => { staticFrame = undefined; scene?.pause() })
+        if (reduceMotion()) staticFrame = requestAnimationFrame(() => { staticFrame = undefined; scene?.pause() })
       } else {
         drawFallback()
-        if (!reducedMotion.matches) { last = performance.now(); frame = requestAnimationFrame(fallbackTick) }
+        if (!reduceMotion()) { last = performance.now(); frame = requestAnimationFrame(fallbackTick) }
       }
     }
 
@@ -190,6 +191,7 @@ export function NeonBackdrop() {
     resizeObserver?.observe(wrapper)
     window.addEventListener('resize', resize, { passive: true })
     document.addEventListener('visibilitychange', syncMotion)
+    window.addEventListener('accessibility-motion-change', syncMotion)
     reducedMotion.addEventListener('change', syncMotion)
     resize()
     void initializeGss()
@@ -201,6 +203,7 @@ export function NeonBackdrop() {
       resizeObserver?.disconnect()
       window.removeEventListener('resize', resize)
       document.removeEventListener('visibilitychange', syncMotion)
+      window.removeEventListener('accessibility-motion-change', syncMotion)
       reducedMotion.removeEventListener('change', syncMotion)
       canvas.removeEventListener('gss-error', fail)
       canvas.removeEventListener('gss-too-heavy', fail)

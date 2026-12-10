@@ -1,3 +1,4 @@
+import { AccessibilityOptions } from './components/AccessibilityOptions'
 import { MEMBER_LOGIN_ENABLED, MemberProvider } from './member/context'
 import { memberRoute, MemberPage } from './member/MemberPage'
 import { BioFrame } from './components/BioFrame'
@@ -116,7 +117,7 @@ function Site() {
         {ROUTES.slice(0, 4).map(item => <a key={item.path} href={`#/${item.path}`} aria-current={item.path === route?.path ? 'page' : undefined} aria-label={item.label}>{item.path === 'wall-of-shame' ? <><span className="nav-label-full">{item.label}</span><span className="nav-label-short" aria-hidden="true">Reports</span></> : item.label}</a>)}
         <details className="more-nav" onKeyDown={event => { if (event.key === 'Escape') event.currentTarget.removeAttribute('open') }}>
           <summary className={moreActive ? 'more-current' : undefined}>More <UiIcon name="chevron-down" /></summary>
-          <div className="more-menu">{ROUTES.slice(4).map(item => <a key={item.path} href={`#/${item.path}`} aria-current={item.path === route?.path ? 'page' : undefined} onClick={event => event.currentTarget.closest('details')?.removeAttribute('open')}>{item.label}</a>)}<a href="#/wall-of-shame" onClick={event => event.currentTarget.closest('details')?.removeAttribute('open')}><UiIcon name="search" />Search</a><a className="more-legal-start" href="#/terms" onClick={event => event.currentTarget.closest('details')?.removeAttribute('open')}>Terms &amp; privacy</a><a href="#/legal-requests" onClick={event => event.currentTarget.closest('details')?.removeAttribute('open')}>Contact &amp; requests</a></div>
+          <div className="more-menu"><AccessibilityOptions />{ROUTES.slice(4).map(item => <a key={item.path} href={`#/${item.path}`} aria-current={item.path === route?.path ? 'page' : undefined} onClick={event => event.currentTarget.closest('details')?.removeAttribute('open')}>{item.label}</a>)}<a href="#/wall-of-shame" onClick={event => event.currentTarget.closest('details')?.removeAttribute('open')}><UiIcon name="search" />Search</a><a className="more-legal-start" href="#/terms" onClick={event => event.currentTarget.closest('details')?.removeAttribute('open')}>Terms &amp; privacy</a><a href="#/legal-requests" onClick={event => event.currentTarget.closest('details')?.removeAttribute('open')}>Contact &amp; requests</a></div>
         </details>
       </nav>
       <a className="header-join glass-link" href="#waitlist">Join waiting list</a>

@@ -1,3 +1,4 @@
+import { reduceMotion } from '../motion'
 import { useEffect, useRef, useState } from 'react'
 
 /**
@@ -15,22 +16,33 @@ export function MatrixBackground() {
     if (!video) return
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
     let disposed = false
-    let intersects = true
+    let intersects = false
+    let startupReady = false
     let scrolling = false
     let scrollTimer: ReturnType<typeof setTimeout> | undefined
 
     function shouldPlay() {
       const fullscreen = document.fullscreenElement
-      return !disposed && !document.hidden && intersects && !scrolling && !reducedMotion.matches
+      return !disposed && !document.hidden && intersects && !scrolling && !reduceMotion()
         && (!fullscreen || fullscreen.contains(video!))
     }
 
     function syncMotion() {
-      if (shouldPlay()) {
+      if (startupReady && shouldPlay()) {
+        if (!video!.hasAttribute('src')) video!.src = '/media/matrix-rain.mp4'
         if (video!.paused) void video!.play().catch(() => undefined)
       } else if (!video!.paused) {
         video!.pause()
       }
+    }
+
+    // Keep the poster visible while the page and its text load.
+    function afterPageLoad() {
+      void document.fonts.ready.then(() => {
+        if (disposed) return
+        startupReady = true
+        syncMotion()
+      })
     }
 
     function onScroll() {
@@ -69,7 +81,10 @@ export function MatrixBackground() {
     window.addEventListener('touchmove', onScroll, { passive: true })
     document.addEventListener('visibilitychange', syncMotion)
     document.addEventListener('fullscreenchange', syncMotion)
+    window.addEventListener('accessibility-motion-change', syncMotion)
     reducedMotion.addEventListener('change', syncMotion)
+    if (document.readyState === 'complete') afterPageLoad()
+    else window.addEventListener('load', afterPageLoad, { once: true })
     if (video.readyState >= 2) ready()
 
     return () => {
@@ -78,6 +93,7 @@ export function MatrixBackground() {
       if (scrollTimer !== undefined) clearTimeout(scrollTimer)
       delete document.documentElement.dataset.scrolling
       intersection.disconnect()
+      window.removeEventListener('load', afterPageLoad)
       video.removeEventListener('loadeddata', ready)
       video.removeEventListener('error', failed)
       window.removeEventListener('scroll', onScroll)
@@ -85,6 +101,7 @@ export function MatrixBackground() {
       window.removeEventListener('touchmove', onScroll)
       document.removeEventListener('visibilitychange', syncMotion)
       document.removeEventListener('fullscreenchange', syncMotion)
+      window.removeEventListener('accessibility-motion-change', syncMotion)
       reducedMotion.removeEventListener('change', syncMotion)
     }
   }, [])
@@ -93,12 +110,11 @@ export function MatrixBackground() {
     <video
       ref={videoRef}
       className="matrix-rain"
-      src="/media/matrix-rain.mp4"
       poster="/media/matrix-rain-poster.jpg"
       muted
       loop
       playsInline
-      preload="auto"
+      preload="none"
       disablePictureInPicture
       disableRemotePlayback
       tabIndex={-1}

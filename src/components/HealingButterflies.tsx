@@ -1,3 +1,4 @@
+import { reduceMotion } from '../motion'
 import { useEffect, useRef, useState } from 'react'
 import '../effects/healingButterflies.css'
 
@@ -19,7 +20,7 @@ export function HealingButterflies() {
     let visible = bounds.bottom > 0 && bounds.top < window.innerHeight
 
     function syncMotion() {
-      setPaused(document.hidden || reducedMotion.matches || !visible)
+      setPaused(document.hidden || reduceMotion() || !visible)
     }
 
     const observer = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(entries => {
@@ -28,12 +29,14 @@ export function HealingButterflies() {
     }) : undefined
     observer?.observe(wrapper)
     document.addEventListener('visibilitychange', syncMotion)
+    window.addEventListener('accessibility-motion-change', syncMotion)
     reducedMotion.addEventListener('change', syncMotion)
     syncMotion()
 
     return () => {
       observer?.disconnect()
       document.removeEventListener('visibilitychange', syncMotion)
+      window.removeEventListener('accessibility-motion-change', syncMotion)
       reducedMotion.removeEventListener('change', syncMotion)
     }
   }, [])

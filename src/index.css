@@ -5,6 +5,14 @@
 @font-face { font-family: 'Chakra Petch'; src: url('/fonts/chakra-petch-semibold.ttf') format('truetype'); font-weight: 600; font-style: normal; font-display: swap; }
 @font-face { font-family: 'Chakra Petch'; src: url('/fonts/chakra-petch-bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
 @font-face { font-family: Inter; src: url('/fonts/inter-variable.ttf') format('truetype'); font-weight: 100 900; font-style: normal; font-display: swap; }
+/* Prefer the smaller face for Latin text. Other scripts use the complete Inter face above. */
+@font-face {
+  font-family: Inter;
+  src: url('/fonts/inter-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0300-036F, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212, U+FEFF, U+FFFD;
+}
 
 :root { color-scheme: dark; font-family: Inter, Arial, sans-serif; color: #f7f7fc; background: #080d19; --page: #080d19; --surface: #161e2d; --text: #f7f7fc; --muted: #b9c2d1; --sky: #00e5ff; --magenta: #ff00c8; --neon-pink: #ff00c8; --border: #00e5ff44; }
 * { box-sizing: border-box; }

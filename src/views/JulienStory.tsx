@@ -1,3 +1,4 @@
+import { reduceMotion } from '../motion'
 import { BioFrame } from '../components/BioFrame'
 import { juliensStory } from '../content/juliensStory'
 
@@ -11,7 +12,7 @@ export function JulienStory() {
     <div className="story-layout">
       <aside className="story-index bio-pane" aria-label="Story contents"><BioFrame compact />
         <h3>In this story</h3>
-        <ol>{juliensStory.sections.map(section => <li key={section.id}><button type="button" onClick={() => document.getElementById(`story-${section.id}`)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>{section.heading}</button></li>)}</ol>
+        <ol>{juliensStory.sections.map(section => <li key={section.id}><button type="button" onClick={() => document.getElementById(`story-${section.id}`)?.scrollIntoView({ behavior: reduceMotion() ? 'instant' : 'smooth' })}>{section.heading}</button></li>)}</ol>
       </aside>
       <div className="story-article bio-pane"><BioFrame compact />
         {juliensStory.sections.map(section => <section id={`story-${section.id}`} key={section.id}>
