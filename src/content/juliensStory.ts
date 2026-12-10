@@ -61,7 +61,7 @@ export const juliensStory: JulienStory = {
       "paragraphs": [
         "I can have sex with my penis. But that doesn't explain what sex has been like since this happened. Sober, the sensitivity and dysphoria have made sex and masturbation difficult to tolerate. After surgery, I couldn't orgasm without drugs. Before surgery, I could.",
         "Sex was something I loved. Losing that part of my life hurt. People blocked me after seeing the result. I started barely showing anyone my body. I was single, lonely and ashamed of something I had gone through surgery hoping to feel good about.",
-        "I relapsed weeks after the operation. The pain, isolation and loss of sexual function got bad enough that I had thoughts of suicide. Later, I went weeks without using and stayed sober in preparation for the revision I thought was being arranged. Having a possible way to fix this mattered to me.",
+        "I relapsed weeks after the operation. That was early in my recovery. The pain, isolation and loss of sexual function got bad enough that I had thoughts of suicide. Later, I went weeks without using and stayed sober in preparation for the revision I thought was being arranged. Having a possible way to fix this mattered to me. I have been clean for weeks now.",
         "I had medication and many therapy sessions. I still hurt when I touched the area. I still cried when I showered. I needed help with the physical problem too. Talking about how upset I was didn't make it stop hurting."
       ]
     },
@@ -71,7 +71,7 @@ export const juliensStory: JulienStory = {
       "paragraphs": [
         "I left a postoperative visit believing we were going to schedule a revision. Mount Sinai had asked me to sign a release so they could speak with Callen-Lorde. After that conversation, I found a recommendation in my chart to wait six months because of mental health concerns.",
         "I found it myself. Nobody had told me. I was still emailing and texting about scheduling, still asking my surgeon questions about the operation, while a recommendation to delay it was sitting in my chart.",
-        "I had told Callen-Lorde about my drug use. My understanding was that the release concerned substance use. I wanted to know what information had been shared, who had recommended the delay and what they had based it on.",
+        "I had told Callen-Lorde about my drug use earlier in my recovery. My understanding was that the release concerned substance use. I wanted to know what information had been shared, who had recommended the delay and what they had based it on.",
         "I was afraid that more time in pain would make me worse, and that getting worse would then become another reason to postpone help. I couldn't understand how waiting was supposed to improve the physical problem. I needed someone to explain that to me directly."
       ]
     },

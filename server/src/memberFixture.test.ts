@@ -131,4 +131,3 @@ export function fixture(store = memoryStore(), overrides: Partial<Parameters<typ
 }
 
 export const cookieOf = (response: { headers: Record<string, unknown> }) => String(response.headers['set-cookie'] ?? '').split(';')[0]!
-

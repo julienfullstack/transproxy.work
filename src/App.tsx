@@ -1,3 +1,5 @@
+import { MEMBER_LOGIN_ENABLED, MemberProvider } from './member/context'
+import { memberRoute, MemberPage } from './member/MemberPage'
 import { BioFrame } from './components/BioFrame'
 import { GlassMaterial } from './components/GlassMaterial'
 import { useEffect, useState } from 'react'
@@ -82,6 +84,10 @@ const FOOTER_COLUMNS: { title: string; links: RoutePath[] }[] = [
 ]
 
 export default function App() {
+  return MEMBER_LOGIN_ENABLED ? <MemberProvider><Site /></MemberProvider> : <Site />
+}
+
+function Site() {
   const [path, setPath] = useState(currentPath)
   useEffect(() => {
     const onHash = () => {
@@ -92,11 +98,12 @@ export default function App() {
     addEventListener('hashchange', onHash)
     return () => removeEventListener('hashchange', onHash)
   }, [])
+  const member = MEMBER_LOGIN_ENABLED ? memberRoute(path) : null
   const legalDocument = LEGAL_DOCUMENTS.find(item => item.path === path)
   const isLegalRequest = path === 'legal-requests'
-  const route = ROUTES.find(item => item.path === path) ?? (legalDocument || isLegalRequest ? undefined : ROUTES[0])
+  const route = ROUTES.find(item => item.path === path) ?? (legalDocument || isLegalRequest || member ? undefined : ROUTES[0])
   const View = route?.view
-  const pageTitle = legalDocument?.title ?? (isLegalRequest ? 'Privacy, removal & contact' : route?.label ?? 'Home')
+  const pageTitle = member?.title ?? legalDocument?.title ?? (isLegalRequest ? 'Privacy, removal & contact' : route?.label ?? 'Home')
   const moreActive = Boolean(legalDocument || isLegalRequest) || ROUTES.slice(4).some(item => item.path === route?.path)
 
   return <>
@@ -114,7 +121,7 @@ export default function App() {
       </nav>
       <a className="header-join glass-link" href="#waitlist">Join waiting list</a>
     </header>
-    <main className={route?.path === 'my-story' ? 'biotech-home' : 'biotech-page'}>{route?.path !== 'my-story' && <header className="page-heading route-heading"><h1>{pageTitle}</h1></header>}{legalDocument ? <LegalDocument document={legalDocument} /> : isLegalRequest ? <LegalRequests /> : View ? <View /> : null}</main>
+    <main className={route?.path === 'my-story' ? 'biotech-home' : 'biotech-page'}>{route?.path !== 'my-story' && <header className="page-heading route-heading"><h1>{pageTitle}</h1></header>}{member ? <MemberPage key={path} route={member} /> : legalDocument ? <LegalDocument document={legalDocument} /> : isLegalRequest ? <LegalRequests /> : View ? <View /> : null}</main>
     <footer className="site-footer">
       <div className="footer-brand"><a className="wordmark" href="#/my-story"><span className="medical-staff" aria-hidden="true" /><span className="wordmark-name">TransProxy</span></a><a href={REPO}><UiIcon name="brand-github" />Open source · AGPL-3.0</a></div>
       <div className="footer-columns">{FOOTER_COLUMNS.map(column => <div key={column.title}><h3>{column.title}</h3><ul>{column.links.map(item => <li key={item}><a href={`#/${item}`}>{labelFor(item)}</a></li>)}</ul></div>)}</div>

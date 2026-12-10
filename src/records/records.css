@@ -1,0 +1,22 @@
+.records-panel { max-width: 960px; margin-inline: auto; padding: 28px; }
+.records-panel > :not(.bio-frame) { min-width: 0; }
+.records-form { border: 0; padding: 0; }
+.records-form input[type=text], .records-form select, .records-form textarea { width: 100%; min-width: 0; color: var(--text); font: inherit; padding: 10px 12px; background: #111827; border: 1px solid #acbed699; border-radius: 5px; }
+.records-form textarea { resize: vertical; }
+.records-form input[type=file] { max-width: 100%; }
+.records-form :is(select, textarea):focus-visible { outline: 2px solid var(--sky); outline-offset: 3px; }
+.records-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.records-list { list-style: none; padding: 0; }
+.records-list li { display: grid; gap: 8px; padding-block: 16px; border-bottom: 1px solid #acbed64a; }
+.records-list .record-open { background: none; border: 0; padding: 0; text-align: left; color: var(--sky); font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.records-file-list { padding-left: 20px; overflow-wrap: anywhere; }
+.records-file-list li { margin-block: 12px; }
+.records-file-list button, .record-confirm button, .record-preview button { margin: 8px 12px 8px 0; }
+.records-panel button:not(.glass-link):not(.submit-button):not(.record-open) { color: var(--sky); background: #111827; border: 1px solid #acbed699; border-radius: 5px; padding: 8px 12px; cursor: pointer; }
+.record-picked { display: grid; gap: 8px; padding-block: 16px; overflow-wrap: anywhere; }
+.record-history { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.record-selection { border: 0; padding: 0; margin-block: 16px; }
+.record-selection label { display: flex; gap: 12px; align-items: start; padding-block: 8px; overflow-wrap: anywhere; }
+.record-selection input { flex: none; margin-top: 5px; }
+.record-preview { margin-block: 24px; }
+@media (max-width: 600px) { .records-panel { padding: 20px; } .records-fields { grid-template-columns: 1fr; gap: 0; } }

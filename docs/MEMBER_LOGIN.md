@@ -51,3 +51,62 @@ Login mail uses the mail settings the waiting list already has (`RESEND_API_KEY`
 ## Verification
 
 `npm --prefix server test` runs the suite. Set `TEST_DATABASE_URL` to a disposable local Postgres database to include the database tests; each creates and drops its own schema. Build first (`npm --prefix server run build`), because two older tests run compiled operator commands.
+
+## Local screen implementation — 2026-11-23
+
+The sign-in, invitation, forgot-password, reset-password and account screens now
+exist on the local development branch. They have no public navigation entry.
+`VITE_MEMBER_LOGIN_ENABLED=true` enables these screens at build time; it is off
+by default. The API still independently requires `MEMBER_LOGIN_ENABLED=true`.
+Neither flag is a substitute for invitation validation or session authorization.
+Invitation mail remains held until a separately approved release.
+
+The screens reuse the existing glass panel, form controls, CAPTCHA and buttons.
+The account screen supports changing the sign-in password, ending this session,
+and ending every session. Passwords and link tokens stay out of browser storage;
+successful invitation/reset use removes the token from the current history entry.
+Reset-request confirmation is identical for members and unknown addresses.
+
+`src/member/session.ts` is the account/private-records lock boundary. A
+vault must register a synchronous callback that drops its decrypted data and
+unlock material before it opens. The boundary calls it before authentication
+changes, when identity changes or becomes uncertain, on page exit,
+and on cross-tab account-change notification. Visible tabs recheck their server
+session on focus and every 30 seconds. Notifications contain no account or
+record data. Nothing in this boundary deletes records, persists credentials,
+or derives an unlock key from the account password.
+
+The original development checkout's browser-vault, record-editing and attachment
+libraries have now been integrated into this branch's hidden Local records
+screen. `VITE_LOCAL_RECORDS_ENABLED=true` and `VITE_MEMBER_LOGIN_ENABLED=true`
+are both required; both default off. See `docs/LOCAL_RECORDS_PLAN.md` for the
+storage flow and evidence. Each verified member uses a separate UUID vault slot;
+there is no automatic use of the old standalone `default` slot. Unlocking always
+requires the independent vault passphrase. Resetting the account password does
+not change or recover that passphrase.
+
+The real vault registers with the account boundary and clears its keys, open
+files, drafts and previews on lock/unmount. Pending unlock/save/restore work is
+cancelled by the same boundary and cannot reopen memory afterward. Ordinary tab
+hiding does not immediately discard an editor or interrupt a native file picker;
+the original 15-minute idle lock remains active. Direct input extends idle time;
+background rendering and session polling do not.
+
+Focused client-boundary checks: `server/node_modules/.bin/tsx --test tests/member-session.test.ts`.
+All member screens remain unreleased. No invitation or reset email was sent to a
+real recipient during local verification.
+
+Serve the member frontend and `/api` through the same origin. Existing API CORS
+configuration does not enable cross-origin credentialed member sessions. A
+throwing vault-lock callback does not prevent other locks or server logout;
+the account boundary stays unavailable until the page is reloaded.
+
+## Integration verification — 2026-11-23
+
+Hidden local screens and real member/vault boundary passed 17 records tests, 8 member-session tests, default/enabled production builds and ten browser lifecycle checks. Actual UI save/edit/history, backup download/restore, selected export/import, wrong-passphrase/reload, two-account isolation, stale-tab rejection, explicit deletion and cross-tab sign-out were checked using synthetic data. Original downloaded backups open in the desktop core. Phone/desktop viewports were inspected; physical handset testing remains unverified. Idle callback and 15-minute configuration were checked without waiting a full wall-clock interval. Independent scope/security code review passed. No commit, push or deployment; both internal frontend flags remain default off. Provider sync, healing-specific controls and timestamp UI remain later pieces.
+
+## Code-only deployment scope — 2026-12-10
+
+Julien authorized “Commit push deploy if reqdy”. The reviewed implementation is prepared for deployment with all member/local-record flags still off. No environment-variable changes or invitation mail are included. Member activation remains held: current public Terms explicitly cover the website and waiting list, while the member consent version remains unreleased. This code deployment does not open member access or make local records publicly available.
+
+Activation review follow-up: a possible concurrent password-change/session-insert race under PostgreSQL READ COMMITTED needs targeted verification before enabling member login. It is unreachable while `MEMBER_LOGIN_ENABLED` is off; this code-only release does not claim activation readiness.
